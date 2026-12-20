@@ -5,18 +5,15 @@ import com.minecart.central_heater.block.stove.GoldenStoveBlock;
 import com.minecart.central_heater.block.stove.StoneStoveBlock;
 import com.minecart.central_heater.misc.enumeration.NetherFireState;
 import com.minecart.farmers_heaters.mixin_interface.ISuperHeatable;
-import com.minecart.farmers_heaters.mixin_interface.ISuperWithoutLevelHeatable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
-import org.spongepowered.asm.mixin.Debug;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Overwrite;
 import org.spongepowered.asm.mixin.Unique;
 import vectorwing.farmersdelight.common.block.entity.HeatableBlockEntity;
 
-@Debug(export = true)
 @Mixin(value = HeatableBlockEntity.class, remap = false)
 public interface HeatableBlockEntityMixin extends ISuperHeatable {
 

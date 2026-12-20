@@ -9,7 +9,6 @@ import net.minecraft.client.gui.screens.recipebook.RecipeUpdateListener;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.player.Inventory;
-import org.spongepowered.asm.mixin.Debug;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -22,7 +21,6 @@ import vectorwing.farmersdelight.common.utility.TextUtils;
 
 import java.awt.*;
 
-@Debug(export = true)
 @Mixin(value = CookingPotScreen.class, remap = false)
 public abstract class CookingPotScreenMixin extends AbstractContainerScreen<CookingPotMenu> implements RecipeUpdateListener {
 

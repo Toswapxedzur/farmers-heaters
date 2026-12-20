@@ -6,6 +6,7 @@ import com.minecart.farmers_heaters.mixin_interface.ISuperHeatable;
 import com.minecart.farmers_heaters.mixin_interface.ISuperWithoutLevelHeatable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.Nameable;
 import net.minecraft.world.inventory.ContainerData;
@@ -34,7 +35,6 @@ import java.util.Optional;
 // IMPORTANT: any @Inject targeting a Minecraft-inherited method (e.g. load, saveAdditional)
 // MUST set remap = true individually to override this class-level default — otherwise mixin
 // looks for the literal MC name in production where it's been SRG-renamed (m_142466_, etc.).
-@Debug(export = true)
 @Mixin(value = CookingPotBlockEntity.class, remap = false)
 public abstract class CookingPotBlockEntityMixin extends SyncedBlockEntity implements HeatableBlockEntity, Nameable, RecipeHolder, ICookingPotBlockEntity, ISuperWithoutLevelHeatable {
 
@@ -63,17 +63,25 @@ public abstract class CookingPotBlockEntityMixin extends SyncedBlockEntity imple
     @Unique
     private int soulCookTime;
 
+    @Unique
+    private ResourceLocation farmers_heaters$progressRecipe;
+
     // load() and saveAdditional() are inherited Minecraft methods. FD's override gets the
     // parent's SRG name (m_142466_ / m_183515_) in production, so remap = true is REQUIRED
     // to override the class-level remap = false above.
     @Inject(method = "load", at = @At(value = "TAIL"), remap = true)
     public void load(CompoundTag compound, CallbackInfo info) {
-        this.soulCookTime = compound.getInt("SoulCookTime");
+        this.soulCookTime = Math.max(0, compound.getInt("SoulCookTime"));
+        farmers_heaters$progressRecipe = compound.contains("FarmersHeatersRecipe")
+                ? ResourceLocation.tryParse(compound.getString("FarmersHeatersRecipe")) : null;
     }
 
     @Inject(method = "saveAdditional", at = @At(value = "TAIL"), remap = true)
     public void saveAdditional(CompoundTag compound, CallbackInfo info) {
         compound.putInt("SoulCookTime", this.soulCookTime);
+        if (farmers_heaters$progressRecipe != null && (cookTime > 0 || soulCookTime > 0)) {
+            compound.putString("FarmersHeatersRecipe", farmers_heaters$progressRecipe.toString());
+        }
     }
 
     @Inject(method = "cookingTick", at = @At("HEAD"), cancellable = true, remap = false)
@@ -83,105 +91,100 @@ public abstract class CookingPotBlockEntityMixin extends SyncedBlockEntity imple
     }
 
     @Unique
-    public void cook(Level level, BlockPos pos, BlockState state){
-        boolean isHeated = isHeated(level, pos);
-        boolean isSuperHeated = ((ISuperWithoutLevelHeatable)(Object)this).isSuperHeated();
-        boolean cooked = false;
+    public void cook(Level level, BlockPos pos, BlockState state) {
+        int oldCookTime = cookTime;
+        int oldSoulCookTime = soulCookTime;
+        boolean cooking = false;
         boolean didInventoryChange = false;
-
         if (hasInput()) {
-            Optional<CookingPotRecipe> recipeOptional = getMatchingRecipe(new RecipeWrapper(inventory));
-            if (recipeOptional.isPresent()) {
-                CookingPotRecipe recipe = recipeOptional.get();
-                ItemStack result = recipe.getResultItem(getLevel().registryAccess());
-
-                if(canCook(recipe)){
-                    if(!result.is(AddonTags.Items.NETHER_FOOD) && isHeated){
-                        ++cookTime;
-                        soulCookTime = Mth.clamp(soulCookTime - 2, 0, cookTimeTotal);
-                        didInventoryChange = processCooking(recipe, (CookingPotBlockEntity) (Object) this, false);
-                        cooked = true;
-                    } else if(result.is(AddonTags.Items.NETHER_FOOD) && isSuperHeated){
-                        ++soulCookTime;
-                        cookTime = Mth.clamp(cookTime - 2, 0, cookTimeTotal);
-                        didInventoryChange = processCooking(recipe, (CookingPotBlockEntity) (Object) this, true);
-                        cooked = true;
+            var match = getMatchingRecipe(new RecipeWrapper(inventory));
+            if (match.isPresent()) {
+                CookingPotRecipe recipe = match.get();
+                ResourceLocation recipeId = recipe.getId();
+                if (farmers_heaters$progressRecipe != null && !recipeId.equals(farmers_heaters$progressRecipe)) {
+                    cookTime = 0;
+                    soulCookTime = 0;
+                }
+                farmers_heaters$progressRecipe = recipeId;
+                boolean soul = recipe.getResultItem(level.registryAccess()).is(AddonTags.Items.NETHER_FOOD);
+                boolean hot = soul ? isSuperHeated() : isHeated(level, pos);
+                if (hot && canCook(recipe)) {
+                    cooking = true;
+                    cookTimeTotal = recipe.getCookTime();
+                    cookTime = soul ? Mth.clamp(cookTime - 2, 0, cookTimeTotal) : cookTime + 1;
+                    soulCookTime = soul ? soulCookTime + 1 : Mth.clamp(soulCookTime - 2, 0, cookTimeTotal);
+                    if ((soul ? soulCookTime : cookTime) >= cookTimeTotal) {
+                        didInventoryChange = finishCooking(match.get());
+                        int nextTime = didInventoryChange ? 0 : cookTimeTotal;
+                        if (soul) soulCookTime = nextTime;
+                        else cookTime = nextTime;
                     }
                 }
             }
         }
-
-        if (!cooked) {
+        if (!cooking) {
             cookTime = Mth.clamp(cookTime - 2, 0, cookTimeTotal);
             soulCookTime = Mth.clamp(soulCookTime - 2, 0, cookTimeTotal);
         }
 
         ItemStack mealStack = getMeal();
-        if (!mealStack.isEmpty()) {
+        ItemStack output = inventory.getStackInSlot(8);
+        if (!mealStack.isEmpty() && (output.isEmpty() ||
+                (ItemStack.isSameItemSameTags(mealStack, output) && output.getCount() < output.getMaxStackSize()))) {
+            int before = mealStack.getCount();
             if (!doesMealHaveContainer(mealStack)) {
                 moveMealToOutput();
-                didInventoryChange = true;
             } else if (!inventory.getStackInSlot(7).isEmpty()) {
                 useStoredContainersOnMeal();
-                didInventoryChange = true;
             }
+            didInventoryChange |= getMeal().getCount() != before;
         }
 
         if (didInventoryChange) {
             inventoryChanged();
+        } else if (oldCookTime != cookTime || oldSoulCookTime != soulCookTime) {
+            setChanged();
         }
     }
 
     @Unique
-    public boolean processCooking(CookingPotRecipe recipe, CookingPotBlockEntity cookingPot, boolean isSoul) {
-        if (this.level == null) {
+    private boolean finishCooking(CookingPotRecipe match) {
+        CookingPotRecipe recipe = match;
+        ItemStack result = recipe.assemble(new RecipeWrapper(inventory), level.registryAccess());
+        ItemStack stored = inventory.getStackInSlot(6);
+        // The assembled meal can differ from the recipe preview. Check it before spending ingredients.
+        if (result.isEmpty() || result.getCount() > result.getMaxStackSize() - stored.getCount()) {
             return false;
-        } else {
-            this.cookTimeTotal = recipe.getCookTime();
-            if (!isSoul && this.cookTime < this.cookTimeTotal || isSoul && this.soulCookTime < this.cookTimeTotal) {
-                return false;
-            } else {
-                if(isSoul)
-                    this.soulCookTime = 0;
-                else
-                    this.cookTime = 0;
-
-                this.mealContainerStack = recipe.getOutputContainer();
-
-                // 1.20.1 assembly
-                ItemStack resultStack = recipe.assemble(new RecipeWrapper(this.inventory), this.level.registryAccess());
-                ItemStack storedMealStack = this.inventory.getStackInSlot(6);
-
-                if (storedMealStack.isEmpty()) {
-                    this.inventory.setStackInSlot(6, resultStack.copy());
-                } else if (ItemStack.isSameItem(storedMealStack, resultStack)) {
-                    storedMealStack.grow(resultStack.getCount());
-                }
-
-                // 1.20.1 Recipe set
-                cookingPot.setRecipeUsed(recipe);
-
-                for(int i = 0; i < 6; ++i) {
-                    ItemStack slotStack = this.inventory.getStackInSlot(i);
-                    // 1.20.1 uses hasCraftingRemainingItem
-                    if (slotStack.hasCraftingRemainingItem()) {
-                        this.ejectIngredientRemainder(slotStack.getCraftingRemainingItem());
-                    } else if (INGREDIENT_REMAINDER_OVERRIDES.containsKey(slotStack.getItem())) {
-                        this.ejectIngredientRemainder(INGREDIENT_REMAINDER_OVERRIDES.get(slotStack.getItem()).getDefaultInstance());
-                    }
-
-                    if (!slotStack.isEmpty()) {
-                        slotStack.shrink(1);
-                    }
-                }
-
-                return true;
-            }
         }
+        if (stored.isEmpty()) {
+            inventory.setStackInSlot(6, result.copy());
+        } else if (ItemStack.isSameItemSameTags(stored, result)) {
+            stored.grow(result.getCount());
+        } else {
+            return false;
+        }
+
+        mealContainerStack = recipe.getOutputContainer();
+        ((CookingPotBlockEntity) (Object) this).setRecipeUsed(match);
+        for (int i = 0; i < 6; i++) {
+            ItemStack ingredient = inventory.getStackInSlot(i);
+            if (ingredient.isEmpty()) continue;
+            if (ingredient.hasCraftingRemainingItem()) {
+                ejectIngredientRemainder(ingredient.getCraftingRemainingItem());
+            } else if (INGREDIENT_REMAINDER_OVERRIDES.containsKey(ingredient.getItem())) {
+                ejectIngredientRemainder(INGREDIENT_REMAINDER_OVERRIDES.get(ingredient.getItem()).getDefaultInstance());
+            }
+            ingredient.shrink(1);
+        }
+        return true;
     }
 
-    @Overwrite
-    public ContainerData createIntArray() {
+    /**
+     * @author Farmers Heaters
+     * @reason Sync soul cooking progress alongside regular progress and duration.
+     */
+    @Overwrite(remap = false)
+    private ContainerData createIntArray() {
         return new ContainerData() {
             public int get(int index) {
                 int ret;
@@ -208,6 +211,6 @@ public abstract class CookingPotBlockEntityMixin extends SyncedBlockEntity imple
 
     @Unique
     public boolean isSuperHeated() {
-        return this.level == null ? false : ((ISuperHeatable) this).isSuperHeated(this.level, this.worldPosition);
+        return this.level != null && ((ISuperHeatable) this).isSuperHeated(this.level, this.worldPosition);
     }
 }

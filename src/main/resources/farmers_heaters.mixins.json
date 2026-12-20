@@ -7,10 +7,10 @@
   "mixins": [
     "HeatableBlockEntityMixin",
     "CookingPotBlockEntityMixin",
-    "CookingPotMenuMixin",
-    "CookingPotScreenMixin"
+    "CookingPotMenuMixin"
   ],
   "client": [
+    "CookingPotScreenMixin"
   ],
   "injectors": {
     "defaultRequire": 1
