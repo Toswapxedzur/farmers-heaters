@@ -1,6 +1,5 @@
 package com.minecart.farmers_heaters.mixin;
 
-import com.minecart.farmers_heaters.mixin_interface.ISuperHeatable;
 import com.minecart.farmers_heaters.mixin_interface.ISuperWithoutLevelHeatable;
 import com.mojang.blaze3d.systems.RenderSystem;
 import net.minecraft.client.gui.GuiGraphics;
@@ -16,7 +15,6 @@ import vectorwing.farmersdelight.common.utility.TextUtils;
 
 import java.awt.*;
 
-@Debug(export = true)
 @Mixin(CookingPotScreen.class)
 public abstract class CookingPotScreenMixin extends AbstractContainerScreen<CookingPotMenu> implements RecipeUpdateListener {
     @Shadow @Final private static Rectangle HEAT_ICON;
